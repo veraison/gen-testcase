@@ -3,6 +3,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/fxamacker/cbor/v2"
 	"github.com/setrofim/yaml"
 )
@@ -12,7 +14,7 @@ var em, emErr = cbor.EncOptions{
 	TimeTag:     cbor.EncTagRequired,
 }.EncMode()
 
-func retag(v interface{}) (interface{}, bool) {
+func retag(v interface{}) (interface{}, bool, error) { //nolint:gocritic
 	var m map[string]interface{}
 
 	mi, ok := v.(map[interface{}]interface{})
@@ -22,7 +24,7 @@ func retag(v interface{}) (interface{}, bool) {
 		for k, v := range mi {
 			sk, ok := k.(string)
 			if !ok {
-				return v, false
+				return v, false, nil
 			}
 
 			m[sk] = v
@@ -30,59 +32,85 @@ func retag(v interface{}) (interface{}, bool) {
 	} else {
 		m, ok = v.(map[string]interface{})
 		if !ok {
-			return v, false
+			return v, false, nil
 		}
 	}
 
 	if len(m) != 2 {
-		return v, false
+		return v, false, nil
 	}
 
 	tag, ok := m["tag"]
 	if !ok {
-		return v, false
+		return v, false, nil
 	}
 
 	value, ok := m["value"]
 	if !ok {
-		return v, false
+		return v, false, nil
 	}
 
-	return cbor.Tag{
-		Number:  uint64(tag.(int)), //nolint:gosec
-		Content: value,
-	}, true
+	var number uint64
+	switch n := tag.(type) {
+	case int:
+		if n < 0 {
+			return nil, false, fmt.Errorf("invalid tag number: %d", n)
+		}
+		number = uint64(n)
+	case uint64: // larger than the maximum int
+		number = n
+	default:
+		return nil, false, fmt.Errorf("invalid tag number: %v", tag)
+	}
+
+	return cbor.Tag{Number: number, Content: value}, true, nil
 }
 
-func retagRecursively(v interface{}) interface{} {
-	out, retagged := retag(v)
+func retagRecursively(v interface{}) (interface{}, error) {
+	out, retagged, err := retag(v)
+	if err != nil {
+		return nil, err
+	}
 	if retagged {
 		tag := out.(cbor.Tag)
-		tag.Content = retagRecursively(tag.Content)
-		return tag
+		tag.Content, err = retagRecursively(tag.Content)
+		if err != nil {
+			return nil, err
+		}
+		return tag, nil
 	}
 
 	switch t := v.(type) {
 	case map[interface{}]interface{}:
 		updated := make(map[interface{}]interface{})
 		for key, val := range t {
-			updated[key] = retagRecursively(val)
+			updated[key], err = retagRecursively(val)
+			if err != nil {
+				return nil, err
+			}
 		}
-		return updated
+		return updated, nil
 	case map[string]interface{}:
 		updated := make(map[string]interface{})
 		for key, val := range t {
-			updated[key] = retagRecursively(val)
+			updated[key], err = retagRecursively(val)
+			if err != nil {
+				return nil, err
+			}
 		}
-		return updated
+		return updated, nil
 	case []interface{}:
 		var updated []interface{}
 		for _, val := range t {
-			updated = append(updated, retagRecursively(val))
+			retaggedVal, err := retagRecursively(val)
+			if err != nil {
+				return nil, err
+			}
+			updated = append(updated, retaggedVal)
 		}
-		return updated
+		return updated, nil
 	default:
-		return v
+		return v, nil
 	}
 }
 
@@ -144,8 +172,8 @@ func encodeCBORRecursively(v interface{}) (interface{}, error) {
 		}
 		return updated, nil
 	case cbor.Tag:
-		updatedContent, err2 := encodeCBORRecursively(t.Content)
-		if err2 != nil {
+		updatedContent, err := encodeCBORRecursively(t.Content)
+		if err != nil {
 			return nil, err
 		}
 
@@ -163,7 +191,10 @@ func yaml2cbor(data []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	retagged := retagRecursively(m)
+	retagged, err := retagRecursively(m)
+	if err != nil {
+		return nil, err
+	}
 
 	out, err := encodeCBORRecursively(retagged)
 	if err != nil {

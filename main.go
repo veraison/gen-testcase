@@ -104,7 +104,10 @@ func main() {
 			log.Fatalf("error: %v", err)
 		}
 
-		out, _ = sign(out, meta, *contentType, kid, signer)
+		out, err = sign(out, meta, *contentType, kid, signer)
+		if err != nil {
+			log.Fatalf("error: %v", err)
+		}
 	}
 
 	if outPath == "-" || *writeToStdout {
