@@ -1,2 +1,4 @@
 gen-testcase
 *.cbor
+tools-bin/
+cover.out
