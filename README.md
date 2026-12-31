@@ -28,6 +28,8 @@ document, you can:
 
 ### Installation
 
+Go 1.26 also needs `GOEXPERIMENT=jsonv2`.
+
     go install github.com/veraison/gen-testcase@latest
 
 ### Usage
